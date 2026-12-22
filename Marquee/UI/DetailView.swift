@@ -75,7 +75,6 @@ struct DetailView: View {
             // Particles only (no sine waves) so the detail art stays readable
             if appState.motionEnabled && appState.windowVisible {
                 MotionOverlay(showWaves: false)
-                    .opacity(0.5)
             }
 
             HStack(alignment: .top, spacing: 24) {
@@ -83,7 +82,7 @@ struct DetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 64)
 
-                DetailBoxView(controller: boxController)
+                DetailBoxView(controller: boxController, isVisible: appState.windowVisible)
                     .frame(maxWidth: .infinity)
                     .frame(maxHeight: .infinity)
             }
@@ -140,6 +139,9 @@ struct DetailView: View {
                 let fetched = await GameDetailsFetcher.shared.details(for: game)
                 withAnimation(.easeOut(duration: 0.35)) { details = fetched }
             }
+        }
+        .onChange(of: appState.artVersion) { _, _ in
+            boxController.updateArt(for: game, from: appState.games)
         }
         .onDisappear {
             if let monitor = railScrollMonitor { NSEvent.removeMonitor(monitor) }

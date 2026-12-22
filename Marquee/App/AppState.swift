@@ -324,8 +324,8 @@ final class AppState {
     // True whenever any part of the window is actually on screen (not miniaturized, not fully
     // covered by another window, not on a different Space/display than the user is viewing) —
     // driven by AppDelegate observing NSWindow.didChangeOcclusionStateNotification. Purely a
-    // runtime signal, never persisted. Exists so continuous decorative animation (MotionOverlay's
-    // 30fps Canvas) can stop doing real work the instant nobody can see it, instead of burning
+    // runtime signal, never persisted. Exists so continuous decorative animation (the moving
+    // backgrounds) can stop doing real work the instant nobody can see it, instead of burning
     // CPU indefinitely while Marquee sits minimized behind a running game — the exact "is this
     // lean in the background" case the app is meant to be good at.
     var windowVisible: Bool = true
@@ -1061,7 +1061,22 @@ final class AppState {
         // just to be couch-launchable) shouldn't keep getting matched against a game art
         // database every refresh just because it's still in the library.
         Task {
+            // Everything already on disk lands in one update. Announcing it game by game made
+            // every view redo its art once per game, which on a big library kept the app busy
+            // for minutes after launch.
+            var cached: [UUID: URL] = [:]
             for game in self.games where !self.hiddenGameIDs.contains(game.id) {
+                cached[game.id] = await ArtCache.shared.cachedURL(for: game.id)
+            }
+            if !cached.isEmpty {
+                self.games = self.games.map { game in
+                    var game = game
+                    game.localArtPath = cached[game.id] ?? game.localArtPath
+                    return game
+                }
+                self.artVersion += 1
+            }
+            for game in self.games where !self.hiddenGameIDs.contains(game.id) && cached[game.id] == nil {
                 if let artURL = await ArtFetcher.shared.fetch(for: game) {
                     self.setLocalArtPath(artURL, forGameId: game.id)
                     self.artVersion += 1

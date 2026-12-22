@@ -9,6 +9,7 @@ import AppKit
 final class DetailBoxController {
     let scene = SCNScene()
     private var boxNode: GameBoxNode?
+    fileprivate weak var view: SCNView?
 
     // Resting pose: tilted so the left spine (with the title) faces the viewer.
     private let restingY: CGFloat = 0.46
@@ -78,6 +79,14 @@ final class DetailBoxController {
         boxNode = node
     }
 
+    // Swaps in a cover that finished downloading after the box was built.
+    func updateArt(for game: Game, from games: [Game]) {
+        guard boxNode?.game.id == game.id,
+              let url = games.first(where: { $0.id == game.id })?.localArtPath,
+              let art = NSImage(contentsOf: url) else { return }
+        boxNode?.applyArt(art)
+    }
+
     // Spin once and settle into the resting pose, then drift gently forever.
     func playEntrance() {
         guard let node = boxNode else { return }
@@ -94,9 +103,13 @@ final class DetailBoxController {
         let fade = SCNAction.fadeIn(duration: 0.4)
 
         let entrance = SCNAction.group([spin, grow, fade])
-        node.runAction(entrance) { [weak node] in
-            // Gentle idle float once settled.
-            guard let node else { return }
+        view?.preferredFramesPerSecond = 60
+        let idles = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        node.runAction(entrance) { [weak self, weak node] in
+            // Gentle idle float once settled — slow enough (a few points over two seconds)
+            // that half the frame rate looks the same.
+            guard idles, let node else { return }
+            Task { @MainActor in self?.view?.preferredFramesPerSecond = 30 }
             let up = SCNAction.moveBy(x: 0, y: 0.08, z: 0, duration: 2.2)
             up.timingMode = .easeInEaseOut
             let down = up.reversed()
@@ -107,6 +120,7 @@ final class DetailBoxController {
 
 struct DetailBoxView: NSViewRepresentable {
     let controller: DetailBoxController
+    var isVisible: Bool = true
 
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView()
@@ -114,13 +128,15 @@ struct DetailBoxView: NSViewRepresentable {
         view.backgroundColor = .clear
         view.antialiasingMode = .multisampling4X
         view.allowsCameraControl = false
-        view.rendersContinuously = true   // keep the spin + idle float smooth
         view.preferredFramesPerSecond = 60
         view.isJitteringEnabled = false
+        controller.view = view
         return view
     }
 
-    func updateNSView(_ view: SCNView, context: Context) {}
+    func updateNSView(_ view: SCNView, context: Context) {
+        view.scene?.isPaused = !isVisible
+    }
 
     // Left to the default, SCNView reports its own fitting size rather than deferring to
     // whatever SwiftUI actually proposes — always echo the proposal back instead.

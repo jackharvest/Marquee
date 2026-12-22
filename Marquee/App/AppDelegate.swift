@@ -268,8 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Keeps AppState.windowVisible in sync with the window's real on-screen state — fires on
     // miniaturize/deminiaturize, full coverage by another window, and Space/display switches.
-    // See AppState.windowVisible for why this exists (gating MotionOverlay's continuous 30fps
-    // Canvas so it stops costing anything the instant the window isn't actually visible).
+    // See AppState.windowVisible for why this exists (gating the moving backgrounds
+    // so they stop costing anything the instant the window isn't actually visible).
     private var occlusionObserver: (any NSObjectProtocol)?
     private var closeObserver: (any NSObjectProtocol)?
 

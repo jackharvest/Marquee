@@ -24,6 +24,7 @@ struct ContentView: View {
     @State var logoScale: CGFloat = 0.85
     @State var logoBlur: CGFloat = 12
     @State private var carouselReady = false
+    @State private var revealStarted = false
     @State private var keyMonitor: Any?
     @State private var keyUpMonitor: Any?
     @State private var mouseMonitor: Any?
@@ -52,6 +53,8 @@ struct ContentView: View {
     @State var musicPlayerFocusIdx: Int = 1  // 0=prev, 1=play/pause, 2=next
     @State var listActionFocusIdx: Int = 0   // 0=Play, 1=Favorite, 2=Hide (List view only)
     @State var searchSortFocusIdx: Int = 0   // 0=search pill, 1=sort pill
+    // True from launch until the first navigation — see handleSearchSortKey.
+    @State var searchAutoFocused = false
     // XMB-style two-level pause menu focus: which category column, and (once drilled in via
     // Down) which row within it — nil means focus still sits on the category icon strip itself.
     @State var pauseMenuCategoryIdx: Int = 0
@@ -103,6 +106,8 @@ struct ContentView: View {
                 onLeftClick:   { node in handleCarouselLeftClick(node: node) },
                 onScroll:      { delta in navigateDelta(delta) },
                 onMouseInside: { inside in
+                    // Fires on every mouse move, so skip the ones that change nothing.
+                    guard inside != carouselHovered || (inside && appState.lastInputMethod != .mouse) else { return }
                     carouselHovered = inside
                     if inside { appState.lastInputMethod = .mouse }
                     updateCarouselRing()
@@ -117,6 +122,7 @@ struct ContentView: View {
                 onLeftClick:   { node in handleRainbowSlideLeftClick(node: node) },
                 onScroll:      { delta in navigateRainbowSlide(delta) },
                 onMouseInside: { inside in
+                    guard inside != carouselHovered || (inside && appState.lastInputMethod != .mouse) else { return }
                     carouselHovered = inside
                     if inside { appState.lastInputMethod = .mouse }
                     if !inside { rainbowSlide.setHovered(gameIndex: nil) }
@@ -175,14 +181,10 @@ struct ContentView: View {
                 HeroBackground(game: appState.filteredGames[safe: appState.selectedIndex])
             }
 
-            // Animated wave overlay — 50% opacity so it stays subtle. Also gated on
-            // windowVisible: the Canvas repaints 30x/sec via TimelineView, real continuous
-            // CPU cost, so unmounting it the instant the window is miniaturized/covered (e.g.
-            // while a game is running full-screen in front of it) is a straightforward, exact
-            // win with zero visible tradeoff — nobody can see the particles anyway.
+            // Animated wave overlay. Unmounted while the window is miniaturized/covered (e.g. a
+            // game running full-screen in front of it) — nobody can see the particles anyway.
             if appState.motionEnabled && appState.windowVisible {
                 MotionOverlay()
-                    .opacity(0.5)
             }
 
             // Main content — switches between layout modes
@@ -589,6 +591,7 @@ struct ContentView: View {
             if new == nil { uiFocus = .carousel }
         }
         .onChange(of: uiFocus) { old, new in
+            if new != .searchSort { searchAutoFocused = false }
             updateCarouselRing()
             // Navigating onto the widget expands it and holds it open; leaving restarts the
             // auto-minimize countdown.
@@ -748,7 +751,7 @@ struct ContentView: View {
     private static let minSplashDuration: TimeInterval = 0.9
 
     private func revealApp() {
-        guard !carouselReady else { return }  // idempotent — isReady and timeout can both fire
+        guard !revealStarted else { return }  // idempotent — isReady and timeout can both fire
 
         let elapsed = Date().timeIntervalSince(startupTime)
         let remaining = Self.minSplashDuration - elapsed
@@ -756,6 +759,8 @@ struct ContentView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { revealApp() }
             return
         }
+
+        revealStarted = true
 
         // Reload carousel with real games + fully fetched art
         carousel.loadGames(appState.filteredGames, animated: false)
@@ -787,6 +792,7 @@ struct ContentView: View {
             if appState.artSourcePreference != .notConfigured {
                 uiFocus = .searchSort
                 searchSortFocusIdx = 0
+                searchAutoFocused = true
                 appState.searchEditing = true
             }
             if ProcessInfo.processInfo.environment["MARQUEE_SELFTEST"] != nil {
@@ -819,11 +825,7 @@ struct ContentView: View {
     // MARK: - Actions
 
     func applyArtToCarousel() {
-        for (i, game) in appState.filteredGames.enumerated() {
-            guard let path = game.localArtPath,
-                  let image = NSImage(contentsOf: path) else { continue }
-            carousel.applyArt(image: image, toGameAt: i)
-        }
+        carousel.setArt(appState.filteredGames.map(\.localArtPath))
         carousel.applyFavorites(appState.favoriteGameIDs)
         // Grid/Wall/List's searchGreyscale equivalent — every call site that reloads the
         // carousel already calls this right after loadGames(), so it's the one choke point that
@@ -837,11 +839,7 @@ struct ContentView: View {
     // says "keep the carousel's art current regardless of active view mode" gets a paired call
     // to this one right next to it.
     func applyArtToRainbowSlide() {
-        for (i, game) in appState.filteredGames.enumerated() {
-            guard let path = game.localArtPath,
-                  let image = NSImage(contentsOf: path) else { continue }
-            rainbowSlide.applyArt(image: image, toGameAt: i)
-        }
+        rainbowSlide.setArt(appState.filteredGames.map(\.localArtPath))
         rainbowSlide.applyFavorites(appState.favoriteGameIDs)
         rainbowSlide.applySearchDimming { !appState.searchQuery.isEmpty && appState.matchScore(for: $0) == nil }
     }

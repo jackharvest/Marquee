@@ -16,6 +16,10 @@ final class GameBoxNode: SCNNode {
     // Rounded-corner fill for the front face art (set from spineColor in setupBox before the
     // front material is built) — reused by applyArt() so real cover art gets the same treatment.
     private var cornerFillColor: NSColor = .black
+    private var baseColor: NSColor {
+        let (r, g, b) = game.sourceBadgeColor
+        return NSColor(red: r * 0.5, green: g * 0.5, blue: b * 0.5, alpha: 1.0)
+    }
 
     // 2:3 cover art proportions (matches 600×900 Steam/SteamGridDB portrait art)
     static let boxWidth:  CGFloat = 2.8    // 2:3 ratio with height — matches 600×900 cover art
@@ -56,8 +60,6 @@ final class GameBoxNode: SCNNode {
         // visibly disagree despite sharing a radius.
         if roundedCorners { box.chamferSegmentCount = 24 }
 
-        let (r, g, b) = game.sourceBadgeColor
-        let baseColor = NSColor(red: r * 0.5, green: g * 0.5, blue: b * 0.5, alpha: 1.0)
         let spineColor = baseColor.blended(withFraction: 0.3, of: .black) ?? .darkGray
         cornerFillColor = spineColor
 
@@ -126,10 +128,9 @@ final class GameBoxNode: SCNNode {
 
     private func makeFrontMaterial(baseColor: NSColor) -> SCNMaterial {
         let mat = SCNMaterial()
-        let placeholder = placeholderImage(color: baseColor)
-        mat.diffuse.contents = roundedCorners
-            ? GameBoxNode.roundedCornerMask(placeholder, fill: cornerFillColor)
-            : placeholder
+        // Carousel boxes start blank and draw their cover or title card when they come into view
+        // (showArt) — a big library builds hundreds of these, twice, on every reload.
+        mat.diffuse.contents = roundedCorners ? cornerFillColor : placeholderImage(color: baseColor)
         mat.specular.contents = NSColor(white: 0.3, alpha: 1.0)
         mat.shininess = 0.25
         mat.lightingModel = .phong
@@ -314,20 +315,25 @@ final class GameBoxNode: SCNNode {
     // solid fill color instead of art (only visible on the large, close-to-camera carousel
     // boxes). Pixel-exact sizing sidesteps whatever DPI/rounding step in SceneKit's texture
     // upload was choking on the fractional canvas.
-    private static func roundedCornerMask(_ image: NSImage, fill: NSColor) -> NSImage {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return image
-        }
-        let size = NSSize(width: cgImage.width, height: cgImage.height)
-        let radius = size.width * frontCornerRadiusFraction
-        let result = NSImage(size: size)
-        result.lockFocus()
-        fill.setFill()
-        NSRect(origin: .zero, size: size).fill()
-        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: radius, yRadius: radius).addClip()
-        NSGraphicsContext.current?.cgContext.draw(cgImage, in: NSRect(origin: .zero, size: size))
-        result.unlockFocus()
-        return result
+    //
+    // Drawn into a plain 8-bit bitmap: lockFocus on a wide-gamut Retina display hands back a
+    // doubled, half-float canvas, 8x the memory and several times slower for SceneKit to upload.
+    private static func roundedCornerMask(_ image: NSImage, fill: NSColor) -> CGImage? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let ctx = CGContext(data: nil, width: cgImage.width, height: cgImage.height,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        let radius = rect.width * frontCornerRadiusFraction
+        ctx.setFillColor(fill.cgColor)
+        ctx.fill(rect)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.clip()
+        ctx.interpolationQuality = .high
+        ctx.draw(cgImage, in: rect)
+        return ctx.makeImage()
     }
 
     private static func ringTexture() -> NSImage {
@@ -397,10 +403,40 @@ final class GameBoxNode: SCNNode {
         return image
     }
 
+    // Detail/List box — square corners, one at a time.
     func applyArt(_ image: NSImage) {
-        guard let mat = boxNode.geometry?.materials.first else { return }
-        mat.diffuse.contents = roundedCorners
-            ? GameBoxNode.roundedCornerMask(image, fill: cornerFillColor)
-            : image
+        boxNode.geometry?.materials.first?.diffuse.contents = image
+    }
+
+    // Finished covers, shared by the carousel and Rainbow Slide and kept across reloads (search,
+    // favorites and filters all rebuild the boxes from scratch).
+    private static let covers: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 256 * 1024 * 1024
+        return cache
+    }()
+    private var shownArt: String?
+
+    // Carousel/Rainbow Slide box — cover art, or the title card when there isn't any. Safe to
+    // call on every refresh: nothing is decoded unless the file changed since last time.
+    func showArt(from url: URL?) {
+        // Fix Cover overwrites the cached file in place, so the path alone isn't enough.
+        let modified = url.flatMap {
+            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date
+        }
+        let key = "\(url?.path ?? game.title)|\(modified?.timeIntervalSince1970 ?? 0)|\(game.sourceBadgeColor)"
+        guard key != shownArt, let mat = boxNode.geometry?.materials.first else { return }
+
+        var cover = GameBoxNode.covers.object(forKey: key as NSString)
+        if cover == nil {
+            let image = url.flatMap { NSImage(contentsOf: $0) } ?? placeholderImage(color: baseColor)
+            cover = GameBoxNode.roundedCornerMask(image, fill: cornerFillColor)
+            if let cover {
+                GameBoxNode.covers.setObject(cover, forKey: key as NSString, cost: cover.bytesPerRow * cover.height)
+            }
+        }
+        guard let cover else { return }
+        mat.diffuse.contents = cover
+        shownArt = key
     }
 }

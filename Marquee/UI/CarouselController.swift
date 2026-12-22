@@ -9,6 +9,7 @@ final class CarouselController {
     let scene = SCNScene()
     private var gameNodes: [GameBoxNode] = []
     private(set) var selectedIndex: Int = 0
+    private var artURLs: [URL?] = []
 
     private let arcRadius:      CGFloat = 30.0     // flat arc — boxes spread in x with negligible z-depth
     private let angleStep:      CGFloat = 0.075    // 25% wider spread: offset±2 half off screen, ±3 barely visible
@@ -109,6 +110,7 @@ final class CarouselController {
         selectedIndex = games.isEmpty ? 0 : max(0, min(initialIndex, games.count - 1))
         gameNodes.forEach { $0.removeFromParentNode() }
         gameNodes = []
+        artURLs = []
 
         for game in games {
             let node = GameBoxNode(game: game, roundedCorners: true)
@@ -176,7 +178,8 @@ final class CarouselController {
         for (i, node) in gameNodes.enumerated() {
             let visible = isVisible(index: i)
             if !visible { node.opacity = 0; continue }
-            if node.opacity == 0 { node.opacity = 1 }
+            if node.opacity < 1 { node.opacity = 1 }   // also heals an interrupted entrance fade
+            showArt(at: i)
 
             let (targetPos, targetRotY, targetScale) = arcTransform(index: i, selected: newIndex)
             springAnimate(node: node, to: targetPos, rotY: targetRotY, scale: targetScale)
@@ -232,9 +235,15 @@ final class CarouselController {
 
     // MARK: - Art
 
-    func applyArt(image: NSImage, toGameAt index: Int) {
-        guard index < gameNodes.count else { return }
-        gameNodes[index].applyArt(image)
+    // One entry per game, in the order they were loaded. Only the boxes in view decode theirs;
+    // the rest pick it up as they scroll in (navigate).
+    func setArt(_ urls: [URL?]) {
+        artURLs = urls
+        for i in gameNodes.indices where isVisible(index: i) { showArt(at: i) }
+    }
+
+    private func showArt(at index: Int) {
+        gameNodes[index].showArt(from: artURLs[safe: index] ?? nil)
     }
 
     // Show/hide the favorite star badge on each box based on the given id set.

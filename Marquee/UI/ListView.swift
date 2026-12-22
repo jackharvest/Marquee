@@ -242,6 +242,9 @@ private struct ListDetailPanel: View {
             boxController.playEntrance()
             details = await GameDetailsFetcher.shared.details(for: game)
         }
+        .onChange(of: appState.artVersion) { _, _ in
+            if let game { boxController.updateArt(for: game, from: appState.games) }
+        }
     }
 
     // Cover art gets the top of the panel (as large as the space allows); title/actions/
@@ -249,7 +252,7 @@ private struct ListDetailPanel: View {
     @ViewBuilder
     private func content(for game: Game) -> some View {
         VStack(spacing: 0) {
-            DetailBoxView(controller: boxController)
+            DetailBoxView(controller: boxController, isVisible: appState.windowVisible)
                 .id(appState.coverFixVersion)   // re-load art after a Fix Cover override
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // At 2× scale the box can run taller than the space above bottomBlock. Rather

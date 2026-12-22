@@ -13,8 +13,7 @@ struct SceneKitView: NSViewRepresentable {
     // space/floor). The carousel doesn't set this, so MarqueeSCNView skips the extra per-move
     // hit-testing entirely for it (see mouseMoved below).
     var onMouseMove: ((SCNNode?) -> Void)?
-    // Drives SCNView.isPlaying — see updateNSView. Defaults true so every existing call site
-    // (Detail page's box, etc.) keeps rendering unless it opts in to the visibility gate.
+    // Pauses the scene's actions while nobody can see the window.
     var isVisible: Bool = true
 
     func makeNSView(context: Context) -> MarqueeSCNView {
@@ -41,14 +40,11 @@ struct SceneKitView: NSViewRepresentable {
         view.onScroll      = context.coordinator.handleScroll
         view.onMouseInside = context.coordinator.handleMouseInside
         view.onMouseMove   = context.coordinator.handleMouseMove
-        // rendersContinuously=false already means SceneKit only redraws on real scene changes,
-        // not a fixed 60fps loop — but SCNFloor's live reflection pass and per-frame hit-test/
-        // tracking-area bookkeeping still cost real CPU on every one of those redraws, and nothing
-        // stops them from happening while the window is miniaturized or fully covered (AppKit
-        // doesn't know SceneKit's internal render loop exists). isPlaying is SceneKit's own kill
-        // switch for its render loop — false means genuinely zero rendering work, not just a
-        // lower rate, until the window is visible again.
-        view.isPlaying = isVisible
+        // With isPlaying off, SceneKit draws only when something in the scene actually changes
+        // (a spring, new art, the ring). Turning it on runs the render loop at 60fps forever,
+        // floor reflection and all, for a carousel that is standing still.
+        view.isPlaying = false
+        view.scene?.isPaused = !isVisible
     }
 
     // Left to the default, SCNView reports an oversized fitting size during SwiftUI's insertion/
@@ -103,10 +99,23 @@ final class MarqueeSCNView: SCNView {
     override func mouseExited(with event: NSEvent)  { onMouseInside?(false); onMouseMove?(nil) }
 
     override func mouseMoved(with event: NSEvent) {
+        // Also covers a cursor that was already over the window when it opened, which never
+        // gets a mouseEntered.
+        onMouseInside?(true)
         guard onMouseMove != nil else { return }
+        onMouseMove?(gameNode(under: event))
+    }
+
+    // The nearest visible box under the cursor. The carousel's floor is transparent but still a
+    // surface, and it cuts across the lower part of the front boxes, so the closest hit alone
+    // makes a click there miss the game. Boxes scrolled out of range stay in the scene at zero
+    // opacity and don't count either.
+    private func gameNode(under event: NSEvent) -> SCNNode? {
         let point = convert(event.locationInWindow, from: nil)
-        let hits = hitTest(point, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue])
-        onMouseMove?(hits.first?.node)
+        let hits = hitTest(point, options: [.searchMode: SCNHitTestSearchMode.all.rawValue])
+        return hits.lazy.map(\.node).first { node in
+            sequence(first: node, next: \.parent).contains { $0 is GameBoxNode && $0.opacity > 0 }
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -118,11 +127,7 @@ final class MarqueeSCNView: SCNView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        let hits = hitTest(point, options: [.searchMode: SCNHitTestSearchMode.closest.rawValue])
-        if let node = hits.first?.node {
-            onLeftClick?(node)
-        }
+        if let node = gameNode(under: event) { onLeftClick?(node) }
     }
 
     override func scrollWheel(with event: NSEvent) {

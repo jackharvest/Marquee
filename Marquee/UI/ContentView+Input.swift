@@ -114,15 +114,45 @@ extension ContentView {
         return event
     }
 
-    // While the search TextField has real first-responder focus, only Esc is ours (blur back to
-    // zone-nav mode) — everything else passes through untouched so typing/backspace/cursor-arrows
-    // reach the field natively instead of being eaten by the WASD remap / nav router.
+    // While the search TextField has real first-responder focus, typing/backspace/cursor-arrows
+    // reach the field natively instead of being eaten by the WASD remap / nav router. Esc blurs
+    // back to zone-nav mode, and the keys that mean nothing in the field — Up/Down/Return, plus
+    // Left/Right while it's empty — go to the games, so launching Marquee and pressing an arrow
+    // moves the selection even though the search field has focus.
     private func handleSearchEditingPassthrough(_ event: NSEvent) -> NSEvent? {
         if event.keyCode == 53 {
             appState.searchEditing = false
             return nil
         }
-        return event
+        // Mid-composition (Japanese, Chinese, accents…) these keys belong to the input method.
+        let composing = (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+        guard !composing, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        else { return event }
+        switch event.keyCode {
+        case 125, 126, 36, 76: break
+        case 123, 124:         guard appState.searchQuery.isEmpty else { return event }
+        default:               return event
+        }
+        appState.searchEditing = false
+        appState.lastInputMethod = .keyboard
+        appState.hoverIndex = nil
+        uiFocus = .searchSort
+        searchSortFocusIdx = 0
+        if event.keyCode == 126 { _ = handleNavKey(126) } else { leaveSearchForGames(event.keyCode) }
+        updateCarouselRing()
+        return nil
+    }
+
+    // Hands focus to the games and lets them have the key that got us here. Down just lands on
+    // the selected game, and so does Return in the list views, where it would start it outright.
+    private func leaveSearchForGames(_ kc: UInt16) {
+        uiFocus = .carousel
+        switch kc {
+        case 123, 124: _ = handleNavKey(kc)
+        case 36, 49, 76:
+            if appState.viewMode != .list && appState.viewMode != .compactList { openDetail() }
+        default: break
+        }
     }
 
     // MARK: - Zone navigation
@@ -383,6 +413,12 @@ extension ContentView {
     // (SwiftUI has no public API to pop a Menu programmatically, so keyboard/controller cycle
     // instead; every option is still reachable either way).
     private func handleSearchSortKey(_ kc: UInt16) -> Bool {
+        // Search is only focused because the app just opened — nobody navigated here. Treat the
+        // first arrow or confirm as meant for the games, not the sort menu.
+        if searchAutoFocused, kc != 126 {
+            leaveSearchForGames(kc)
+            return true
+        }
         switch kc {
         case 123: searchSortFocusIdx = max(0, searchSortFocusIdx - 1)
         case 124: searchSortFocusIdx = min(1, searchSortFocusIdx + 1)
@@ -563,19 +599,18 @@ extension ContentView {
 
     // MARK: - Carousel focus ring
 
-    // Show the selection ring when the carousel zone is focused. With the mouse it also
-    // requires the cursor to be over the carousel (hover-in shows it, hover-out hides it);
-    // for keyboard/controller it always shows while the carousel zone is active.
+    // With the mouse, the ring follows the cursor: shown while it's over the carousel, whatever
+    // zone the keyboard was last in. For keyboard/controller it shows while the carousel zone is
+    // active.
     func updateCarouselRing() {
+        let show = appState.lastInputMethod == .mouse ? carouselHovered : uiFocus == .carousel
         if appState.viewMode == .carousel {
-            let show = uiFocus == .carousel && (appState.lastInputMethod != .mouse || carouselHovered)
             carousel.setCarouselFocused(show)
         }
         if appState.viewMode == .rainbowSlide {
             // Rainbow Slide's own hover ring (setHovered) is a separate, always-live signal from
             // the mouse — this only governs the KEYBOARD/CONTROLLER ring, hidden the same way
             // the carousel's is whenever focus leaves the zone or the mouse takes over.
-            let show = uiFocus == .carousel && (appState.lastInputMethod != .mouse || carouselHovered)
             rainbowSlide.setFocused(show)
         }
     }

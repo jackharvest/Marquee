@@ -58,6 +58,8 @@ app: debug
 	@cp assets/music/*.mp3 $(RESOURCES_DIR)/
 	@# Copy SPM-bundled resources if present
 	@-cp -rn "$(BUILD_DIR)/Marquee_Marquee.bundle/Contents/Resources/" $(RESOURCES_DIR)/ 2>/dev/null || true
+	@# Drop debug-map entries (absolute build paths) from the shipped binary; symbols stay.
+	@strip -S $(MACOS_DIR)/$(APP_NAME)
 	@# Strip xattr detritus + ad-hoc re-sign so the bundle launches (macOS 26 kills an
 	@# invalid-signature bundle with SIGKILL "Code Signature Invalid" on launch).
 	@xattr -cr $(APP_BUNDLE)

@@ -25,6 +25,7 @@ import AppKit
 final class RainbowSlideController {
     let scene = SCNScene()
     private var gameNodes: [GameBoxNode] = []
+    private var artURLs: [URL?] = []
 
     // The logical game index sitting at screen slot 0 (dead center) — an Int, not a continuous
     // float. Exactly like CarouselController.selectedIndex: the SPRING (springAnimate) is what
@@ -162,6 +163,7 @@ final class RainbowSlideController {
         gameNodes.forEach { $0.removeFromParentNode() }
         gameNodes = games.map { GameBoxNode(game: $0, roundedCorners: true) }
         gameNodes.forEach { scene.rootNode.addChildNode($0) }
+        artURLs = []
 
         for (i, node) in gameNodes.enumerated() {
             let (pos, rotZ, scale) = wheelTransform(index: i)
@@ -274,6 +276,7 @@ final class RainbowSlideController {
             let visible = isVisible(index: i)
             if !visible { node.opacity = 0; continue }
             if node.opacity < 1 { node.opacity = 1 }   // also heals an interrupted entrance fade
+            showArt(at: i)
 
             let (pos, rotZ, scale) = wheelTransform(index: i)
             if animated {
@@ -386,9 +389,14 @@ final class RainbowSlideController {
 
     // MARK: - Art
 
-    func applyArt(image: NSImage, toGameAt index: Int) {
-        guard index < gameNodes.count else { return }
-        gameNodes[index].applyArt(image)
+    // Same contract as CarouselController.setArt.
+    func setArt(_ urls: [URL?]) {
+        artURLs = urls
+        for i in gameNodes.indices where isVisible(index: i) { showArt(at: i) }
+    }
+
+    private func showArt(at index: Int) {
+        gameNodes[index].showArt(from: artURLs[safe: index] ?? nil)
     }
 
     func applyFavorites(_ ids: Set<UUID>) {
