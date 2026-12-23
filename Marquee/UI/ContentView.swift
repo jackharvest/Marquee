@@ -412,9 +412,14 @@ struct ContentView: View {
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { handleDrop($0) }
         // Pin the content to the fixed windowed size so SwiftUI's .windowResizability(.contentSize)
         // keeps the window that size instead of growing it to the content's greedy full-width ideal
-        // (which ran off the edge of an ultrawide). nil in faux full screen = fill the display frame.
-        .frame(width:  appState.isWindowFullScreen ? nil : appState.windowedContentSize.width,
-               height: appState.isWindowFullScreen ? nil : appState.windowedContentSize.height)
+        // (which ran off the edge of an ultrawide). Faux full screen fills whatever frame AppDelegate
+        // sets; the zero minimum matters there, because .contentSize otherwise grows the window to the
+        // content's own minimum height. The Detail page's text, measured at its narrowest, is taller
+        // than most displays, and the window stayed that tall in every view afterwards.
+        .frame(minWidth:  appState.isWindowFullScreen ? 0 : appState.windowedContentSize.width,
+               maxWidth:  appState.isWindowFullScreen ? .infinity : appState.windowedContentSize.width,
+               minHeight: appState.isWindowFullScreen ? 0 : appState.windowedContentSize.height,
+               maxHeight: appState.isWindowFullScreen ? .infinity : appState.windowedContentSize.height)
         .onAppear { onContentAppear() }
         .onDisappear {
             if let monitor = keyMonitor   { NSEvent.removeMonitor(monitor) }
